@@ -5,7 +5,8 @@ use crate::build_support::cargo;
 /// This can be used to test and download prebuilt binaries from within a repository build.
 /// If this environment variable is not set, binaries are downloaded from crate builds only.
 pub fn force_skia_binaries_download() -> bool {
-    cargo::env_var("FORCE_SKIA_BINARIES_DOWNLOAD").is_some()
+    // cargo::env_var("FORCE_SKIA_BINARIES_DOWNLOAD").is_some()
+    true
 }
 
 /// The URL template to download the Skia binaries from.
@@ -20,7 +21,7 @@ pub fn skia_binaries_url() -> Option<String> {
 
 /// The default URL template to download the binaries from.
 pub fn skia_binaries_url_default() -> String {
-    "https://github.com/rust-skia/skia-binaries/releases/download/{tag}/skia-binaries-{key}.tar.gz"
+    "https://github.com/FlowVix/skia-binaries-awooga/releases/download/skia-binaries/skia-binaries-{key}.tar.gz"
         .into()
 }
 
