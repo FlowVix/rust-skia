@@ -137,6 +137,7 @@ mod core {
 
     assert_not_impl_any!(dyn Recorder: Send, Sync);
     assert_not_impl_any!(RecorderRef: Send, Sync);
+    assert_not_impl_any!(OwnedRecorder<'static>: Send, Sync);
 
     assert_impl_all!(Region: Send, Sync);
     assert_not_impl_any!(region::Iterator: Send, Sync);
@@ -426,6 +427,7 @@ mod utils {
     use static_assertions::*;
     assert_impl_all!(CustomTypefaceBuilder: Send, Sync);
     assert_not_impl_any!(OrderedFontMgr: Send, Sync);
+    assert_not_impl_any!(PaintFilterCanvas<'static, fn(&mut skia_safe::Paint) -> bool>: Send, Sync);
     assert_impl_all!(parse_path::PathEncoding: Send, Sync);
 }
 

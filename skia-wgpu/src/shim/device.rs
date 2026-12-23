@@ -8,7 +8,9 @@ use std::sync::Arc;
 use skia_bindings as sb;
 
 use super::convert::{self, CallbackString};
-use super::future::{Userdata, block_on};
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use super::future::block_on;
+use super::future::{Userdata, ready_or_report_late};
 use super::handle::{Handle, handles};
 use super::instance::{self, Instance};
 use super::{compat, wgpu};
@@ -18,6 +20,9 @@ use super::{compat, wgpu};
 pub struct Device {
     pub device: wgpu::Device,
     pub instance: Arc<Instance>,
+    /// The backend of the device's adapter, read once because `adapter_info` copies the adapter's
+    /// names on every call.
+    pub backend: wgpu::Backend,
 }
 
 handles! {
@@ -28,7 +33,12 @@ handles! {
 
 impl Device {
     pub fn new(device: wgpu::Device, instance: Arc<Instance>) -> Self {
-        Self { device, instance }
+        let backend = device.adapter_info().backend;
+        Self {
+            device,
+            instance,
+            backend,
+        }
     }
 
     /// Runs `create` in error scopes for all three error filters and returns its result and the
@@ -37,15 +47,29 @@ impl Device {
     /// `wgpu` passes an error that no scope of its filter captures to the device's handler, which
     /// panics by default. A pipeline whose shader `wgpu` cannot translate for its backend raises an
     /// internal error, not a validation error, so a validation scope alone would let it panic.
-    pub fn capture_errors<T>(&self, create: impl FnOnce() -> T) -> (T, Option<wgpu::Error>) {
+    ///
+    /// In the browser, the scopes resolve after this function returned. It then returns no error,
+    /// and an error of creating `what` is written to the console once the browser reports it.
+    pub fn capture_errors<T>(
+        &self,
+        what: &'static str,
+        create: impl FnOnce() -> T,
+    ) -> (T, Option<wgpu::Error>) {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let out_of_memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let result = create();
         // `wgpu` closes the scopes of a thread innermost first.
-        let internal = block_on(internal.pop());
-        let out_of_memory = block_on(out_of_memory.pop());
-        let validation = block_on(validation.pop());
+        let late_error = move |error: Option<wgpu::Error>| {
+            error.map(|error| {
+                format!(
+                    "skia-wgpu: creating a {what} failed, after Skia continued with it: {error}"
+                )
+            })
+        };
+        let internal = ready_or_report_late(internal.pop(), late_error).flatten();
+        let out_of_memory = ready_or_report_late(out_of_memory.pop(), late_error).flatten();
+        let validation = ready_or_report_late(validation.pop(), late_error).flatten();
         (result, validation.or(internal).or(out_of_memory))
     }
 }
@@ -59,7 +83,7 @@ impl Device {
 /// work submitted to the device, also the application's (ADR 0003).
 impl Drop for Device {
     fn drop(&mut self) {
-        // An incomplete wait on WebGL leaves the maps pending and leaks them (ADR 0003).
+        // An incomplete wait in the browser leaves the maps pending and leaks them (ADR 0003).
         let _ = self.instance.poll(true);
     }
 }
@@ -84,17 +108,17 @@ pub unsafe extern "C" fn wgpuDeviceGetLimits(
 ) -> sb::WGPUStatus {
     let w = unsafe { Device::get(device) }.device.limits();
     let c = unsafe { &mut *limits };
-    // Skia chains the compatibility mode limits. Without compatibility mode they equal the core
-    // limits of each shader stage.
+    // Skia chains the compatibility mode limits.
+    let stages = compat::stage_storage_limits(&w);
     let mut chain = c.nextInChain;
     while let Some(chained) = unsafe { chain.as_mut() } {
         match chained.sType {
             sb::WGPUSType::WGPUSType_CompatibilityModeLimits => {
                 let compat = unsafe { &mut *(chain as *mut sb::WGPUCompatibilityModeLimits) };
-                compat.maxStorageBuffersInVertexStage = w.max_storage_buffers_per_shader_stage;
-                compat.maxStorageTexturesInVertexStage = w.max_storage_textures_per_shader_stage;
-                compat.maxStorageBuffersInFragmentStage = w.max_storage_buffers_per_shader_stage;
-                compat.maxStorageTexturesInFragmentStage = w.max_storage_textures_per_shader_stage;
+                compat.maxStorageBuffersInVertexStage = stages.vertex_buffers;
+                compat.maxStorageTexturesInVertexStage = stages.vertex_textures;
+                compat.maxStorageBuffersInFragmentStage = stages.fragment_buffers;
+                compat.maxStorageTexturesInFragmentStage = stages.fragment_textures;
             }
             other => panic!("WGPULimits chains the unsupported extension {other:?}"),
         }
@@ -326,36 +350,50 @@ pub unsafe extern "C" fn wgpuDevicePopErrorScope(
         }
         scope
     });
-    let (status, error_type, message) = match scope {
-        None => (
+    match scope {
+        None => completion.complete((
             S::WGPUPopErrorScopeStatus_Error,
             E::WGPUErrorType_NoError,
             None,
-        ),
-        Some(scope) => match block_on(scope.pop()) {
-            None => (
-                S::WGPUPopErrorScopeStatus_Success,
-                E::WGPUErrorType_NoError,
-                None,
-            ),
-            Some(error) => {
-                let error_type = match &error {
-                    wgpu::Error::OutOfMemory { .. } => E::WGPUErrorType_OutOfMemory,
-                    wgpu::Error::Validation { .. } => E::WGPUErrorType_Validation,
-                    wgpu::Error::Internal { .. } => E::WGPUErrorType_Internal,
-                };
-                let message = CallbackString::new(&error.to_string());
-                (
-                    S::WGPUPopErrorScopeStatus_Success,
-                    error_type,
-                    Some(message),
-                )
-            }
-        },
-    };
-    completion.complete((status, error_type, message));
+        )),
+        // The browser resolves the scope's promise only after control returns to its event loop.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        Some(scope) => wasm_bindgen_futures::spawn_local(async move {
+            completion.complete(pop_error_scope_result(scope.pop().await));
+        }),
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        Some(scope) => completion.complete(pop_error_scope_result(block_on(scope.pop()))),
+    }
     future
 }
+/// The callback arguments of `wgpuDevicePopErrorScope` for a scope that captured `error`.
+fn pop_error_scope_result(
+    error: Option<wgpu::Error>,
+) -> (
+    sb::WGPUPopErrorScopeStatus,
+    sb::WGPUErrorType,
+    Option<CallbackString>,
+) {
+    use sb::WGPUErrorType as E;
+    let Some(error) = error else {
+        return (
+            sb::WGPUPopErrorScopeStatus::WGPUPopErrorScopeStatus_Success,
+            E::WGPUErrorType_NoError,
+            None,
+        );
+    };
+    let error_type = match &error {
+        wgpu::Error::OutOfMemory { .. } => E::WGPUErrorType_OutOfMemory,
+        wgpu::Error::Validation { .. } => E::WGPUErrorType_Validation,
+        wgpu::Error::Internal { .. } => E::WGPUErrorType_Internal,
+    };
+    (
+        sb::WGPUPopErrorScopeStatus::WGPUPopErrorScopeStatus_Success,
+        error_type,
+        Some(CallbackString::new(&error.to_string())),
+    )
+}
+
 const _: sb::WGPUProcDevicePopErrorScope = Some(wgpuDevicePopErrorScope);
 
 thread_local! {

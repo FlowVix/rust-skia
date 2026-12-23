@@ -77,9 +77,22 @@ audit-skia-deps:
 chromium-deps-pins milestone:
     python3 scripts/chromium-deps-pins.py {{ milestone }}
 
+# Generate the Dawn headers of the `wgpu` feature from Skia's upstream DEPS pins for a milestone into skia-bindings/dawn.
+dawn-headers milestone:
+    python3 scripts/dawn-headers.py {{ milestone }}
+
 # Check that every source path the third-party build files list exists in the pinned checkouts.
 check-third-party-sources:
     python3 scripts/check-third-party-sources.py
+
+# Arguments replace the default cargo command, which compiles and links the skia-safe tests.
+# Cross-compile for FreeBSD on Linux against a FreeBSD sysroot, as the `freebsd-cross` workflow does.
+freebsd-cross *args:
+    scripts/freebsd-cross.sh {{ args }}
+
+# Run `freebsd-cross` in the Linux CI image with Docker, on a clone of the working tree.
+freebsd-cross-docker *args:
+    scripts/freebsd-cross-docker.sh {{ args }}
 
 # Verify the release commit, workflows/assets, binary downloads, and source builds.
 release-verify version previous commit remote="upstream":
@@ -197,6 +210,20 @@ test-macos:
     cargo test -p skia-safe --features "all-macos,ureq" --lib
     cargo test -p skia-safe --features "all-macos,ureq" --tests
     cargo build -p skia-safe --features "all-macos,ureq" --examples
+
+# The build finds the WASI SDK at `WASI_SDK_PATH`, or else at `/opt/wasi-sdk`.
+# Build `wasm-wgpu-example` with the feature `full`, in release or debug, into its `web/pkg`.
+wasm-example profile="release":
+    cd wasm-wgpu-example && cargo build {{ if profile == "release" { "--release" } else { "" } }} --target wasm32-unknown-unknown --features full
+    wasm-bindgen --target web --out-dir wasm-wgpu-example/web/pkg wasm-wgpu-example/target/wasm32-unknown-unknown/{{profile}}/wasm_wgpu_example.wasm
+
+# Serve the page of `wasm-wgpu-example` at http://127.0.0.1:<port>/.
+wasm-example-serve port="8000":
+    python3 -m http.server {{port}} --bind 127.0.0.1 --directory wasm-wgpu-example/web
+
+# Check in headless Chrome that `wasm-wgpu-example` draws on each of `backends` without errors.
+wasm-example-check +backends="webgpu webgl cpu":
+    node scripts/wasm-example-check.mjs {{backends}}
 
 # Regenerate the GitHub workflows from `mk-workflows`.
 workflows:

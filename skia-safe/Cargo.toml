@@ -17,7 +17,7 @@ categories = [
 ]
 license = "MIT"
 
-version = "0.158.0"
+version = "0.159.0"
 authors = ["Armin Sander <armin@replicator.org>"]
 edition.workspace = true
 rust-version.workspace = true
@@ -69,9 +69,11 @@ graphite = ["skia-bindings/graphite"]
 # `wgpu` (ADR 0003), with the `wgpu` version that this release recommends. It moves to a newer
 # version only with a milestone version bump, because applications that use their own `wgpu`
 # dependency break.
-wgpu = ["wgpu-30"]
+wgpu = ["wgpu-31"]
 # Graphite on an application's `wgpu` 30 device.
 wgpu-30 = ["_wgpu", "skia-wgpu/wgpu-30"]
+# Graphite on an application's `wgpu` 31 device.
+wgpu-31 = ["_wgpu", "skia-wgpu/wgpu-31"]
 # What every `wgpu-NN` feature enables, without selecting a `wgpu` version. Applications enable a
 # `wgpu-NN` feature instead. The code of the `wgpu` backend depends only on this feature, so a new
 # `wgpu-NN` feature changes no code in `skia-safe`.
@@ -79,12 +81,12 @@ _wgpu = ["graphite", "dep:skia-wgpu"]
 
 [dependencies]
 bitflags = "2.0"
-skia-bindings = { version = "=0.158.0", path = "../skia-bindings", default-features = false }
-skia-wgpu = { version = "=0.158.0", path = "../skia-wgpu", optional = true }
+skia-bindings = { version = "=0.159.0", path = "../skia-bindings", default-features = false }
+skia-wgpu = { version = "=0.159.0", path = "../skia-wgpu", optional = true }
 
 
 # D3D types & ComPtr
-windows = { version = "0.62.0", features = [
+windows = { version = "0.101.0", features = [
     "Win32",
     "Win32_Graphics",
     "Win32_Graphics_Dxgi",
@@ -147,7 +149,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["objc2
 # d3d-window
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 anyhow = { version = "1.0.75" }
-windows = { version = "0.62.0", features = [
+windows = { version = "0.101.0", features = [
     "Win32",
     "Win32_Graphics",
     "Win32_Graphics_Dxgi",

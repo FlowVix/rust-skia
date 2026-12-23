@@ -2,10 +2,10 @@
 
 [![crates.io](https://img.shields.io/crates/v/skia-safe)](https://crates.io/crates/skia-safe) [![license](https://img.shields.io/crates/l/skia-safe)](LICENSE) [![docs.rs](https://docs.rs/skia-safe/badge.svg)](https://docs.rs/skia-safe) [![Windows QA](https://github.com/rust-skia/rust-skia/actions/workflows/windows-qa.yaml/badge.svg?branch=master)](https://github.com/rust-skia/rust-skia/actions/workflows/windows-qa.yaml) [![Linux QA](https://github.com/rust-skia/rust-skia/actions/workflows/linux-qa.yaml/badge.svg?branch=master)](https://github.com/rust-skia/rust-skia/actions/workflows/linux-qa.yaml) [![macOS QA](https://github.com/rust-skia/rust-skia/actions/workflows/macos-qa.yaml/badge.svg?branch=master)](https://github.com/rust-skia/rust-skia/actions/workflows/macos-qa.yaml)
 
-Skia Submodule Status: chrome/m158 ([upstream changes][skia-upstream], [our changes][skia-ours]).
+Skia Submodule Status: chrome/m159 ([upstream changes][skia-upstream], [our changes][skia-ours]).
 
-[skia-upstream]: https://github.com/rust-skia/skia/compare/m158.5...google:chrome/m158
-[skia-ours]: https://github.com/google/skia/compare/chrome/m158...rust-skia:m158.5
+[skia-upstream]: https://github.com/rust-skia/skia/compare/m159.1...google:chrome/m159
+[skia-ours]: https://github.com/google/skia/compare/chrome/m159...rust-skia:m159.1
 
 ## About
 
@@ -22,6 +22,7 @@ This project provides _up to date_ safe bindings that bridge idiomatic Rust with
   - [On macOS](#on-macos)
   - [On Windows](#on-windows)
   - [On Linux](#on-linux)
+  - [On FreeBSD](#on-freebsd)
   - [For Android](#for-android)
   - [For iOS](#for-ios)
   - [For visionOS](#for-visionos)
@@ -150,6 +151,14 @@ The build system for Skia. `ninja` is available as a binary package on all major
 - For **X11**, build with feature `x11`.
 - For **Wayland**, install `libwayland-dev` and build with the `wayland` feature.
 
+### On FreeBSD
+
+- Install `gn` with `pkg install gn`. Google publishes no prebuilt `gn` for FreeBSD, so the build runs
+  the `gn` in `PATH` unless `SKIA_GN_COMMAND` names another one.
+- Install fontconfig and FreeType with `pkg install fontconfig freetype2`. The build looks for their
+  headers under `/usr/local/include`.
+- The build archives Skia with `llvm-ar`, which the FreeBSD base system ships.
+
 ### For Android
 
 Cross compilation to Android is supported for targeting 64 bit ARM and Intel x86 architectures (`aarch64` and `x86_64`) for API Level 26 (Oreo, Android 8):
@@ -233,8 +242,8 @@ cd emsdk
 source ./emsdk_env.sh
 ```
 
-Build with the `wasm32-unknown-emscripten` target (`wasm32-unknown-unknown` is
-unsupported because it is [fundamentally incompatible with linking C code](https://github.com/rustwasm/team/issues/291#issuecomment-645482430):
+Build with the `wasm32-unknown-emscripten` target. The target `wasm32-unknown-unknown` is
+experimental and builds differently, see [below](#for-wasm32-unknown-unknown).
 
 ```bash
 export EMSDK=<path-to-emsdk>
@@ -279,6 +288,28 @@ export PATH="/opt/homebrew/opt/binutils/bin:$PATH"
 
 cargo build --target wasm32-unknown-emscripten
 ```
+
+### For `wasm32-unknown-unknown`
+
+This target is experimental. It builds a module for [wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/), which needs no Emscripten runtime in the browser. Prebuilt binaries are not provided, so Skia is built from source.
+
+Skia is compiled by the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), a clang with a C and C++ runtime for WebAssembly. Download release 33 from its [releases page](https://github.com/WebAssembly/wasi-sdk/releases), unpack it, and set `WASI_SDK_PATH` to its directory. Without the variable, the build looks for the SDK in `/opt/wasi-sdk`.
+
+```bash
+export WASI_SDK_PATH=<path-to-wasi-sdk>
+rustup target add wasm32-unknown-unknown
+
+cargo build --target wasm32-unknown-unknown --features wgpu
+```
+
+The target differs from the others in these points:
+
+- The feature `gl` is not supported. The feature `wgpu` draws with Graphite on WebGPU, and on WebGL2 through `wgpu`'s GL backend.
+- The module has no files and no system fonts. `FontMgr::new()` returns a font manager without fonts, so load typefaces with `FontMgr::new_from_data`.
+- The module has a single thread.
+- The module uses WebAssembly's tail calls and the standard exception handling instructions, so it needs Chrome 137, Firefox 131, or Safari 18.4, or newer.
+
+[wasm-wgpu-example](wasm-wgpu-example) shows how to build and run a page.
 
 ### Skia
 
